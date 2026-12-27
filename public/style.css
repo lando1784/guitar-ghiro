@@ -216,7 +216,11 @@ main {
   font-variant-numeric: tabular-nums;
 }
 
+.detected-frequency { font-size: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
 .target-note { font-size: 14px; color: var(--muted); }
+
+#audio-status:empty { display: none; }
+#audio-status { color: var(--muted); }
 
 .tuning-meter {
   position: relative;

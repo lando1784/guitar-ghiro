@@ -118,6 +118,7 @@
         <h3>Rilevamento nota</h3>
         <div class="note-display">
           <span class="detected-note" id="detected-note">—</span>
+          <span class="detected-frequency" id="detected-frequency">— Hz</span>
           <span class="target-note" id="target-note">Target: E2 (82.4 Hz)</span>
         </div>
         <div class="tuning-meter">
@@ -131,10 +132,9 @@
       <!-- Reference tone player -->
       <div class="reference-panel">
         <h3>Ascolta la nota corretta</h3>
-        <button id="btn-play-reference" class="btn primary large">
-          ▶ Ascolta <span id="reference-note-name">E2</span> (<span id="reference-freq">82.4</span> Hz)
-        </button>
-        <p class="hint">Ascolta bene la nota, poi suona la tua corda e cerca di uguagliarla.</p>
+        <button id="btn-play-reference" class="btn primary large">▶ Ascolta E2 (82.4 Hz)</button>
+        <p class="hint">Tocca per avviare o fermare la nota. Sui telefoni usa il volume multimediale, non la suoneria.</p>
+        <p class="hint" id="audio-status" aria-live="polite"></p>
       </div>
 
       <!-- Tip box -->
@@ -176,6 +176,7 @@
 </main>
 
 <div id="toast" class="toast hidden"></div>
+<script src="/pitch.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>
