@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="description" content="Impara ad accordare la chitarra passo passo con guida interattiva e figure esplicative.">
+<meta name="theme-color" content="#2d5a27">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="application-name" content="guitar-ghiro">
+<title>guitar-ghiro — accorda la tua chitarra</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">🎸 guitar-ghiro</div>
+  <div class="header-actions">
+    <button id="btn-reference" class="btn ghost" title="Ascolta le note di riferimento">🔊 Note di riferimento</button>
+    <button id="btn-mic" class="btn primary" title="Attiva il microfono per rilevare la nota">🎤 Attiva microfono</button>
+  </div>
+</header>
+
+<main>
+  <!-- Progress indicator -->
+  <section class="panel progress-panel">
+    <h2>Il tuo progresso</h2>
+    <div class="string-progress" id="string-progress"></div>
+  </section>
+
+  <!-- Step-by-step guide -->
+  <section class="panel step-panel">
+    <div class="step-header">
+      <button id="btn-prev" class="btn ghost nav-arrow" title="Passo precedente">‹</button>
+      <div class="step-title">
+        <span class="step-number" id="step-number">Passo 1 di 6</span>
+        <h2 id="step-title">La sesta corda — Mi grave (E2)</h2>
+      </div>
+      <button id="btn-next" class="btn ghost nav-arrow" title="Passo successivo">›</button>
+    </div>
+
+    <div class="step-content">
+      <!-- SVG: Guitar headstock with tuning pegs -->
+      <div class="figure-container">
+        <svg id="figure-headstock" viewBox="0 0 400 300" xmlns="http://www.w3.org/2000/svg">
+          <!-- Guitar neck -->
+          <rect x="180" y="20" width="40" height="260" fill="#8B4513" rx="4"/>
+          <!-- Headstock -->
+          <rect x="160" y="0" width="80" height="60" fill="#5C2E0E" rx="8"/>
+          
+          <!-- Tuning pegs (6) - 3 per side -->
+          <!-- Left side pegs -->
+          <g id="peg-left-1">
+            <circle cx="140" cy="15" r="12" fill="#C0C0C0" stroke="#888" stroke-width="2"/>
+            <rect x="132" y="13" width="16" height="4" fill="#888" rx="1"/>
+          </g>
+          <g id="peg-left-2">
+            <circle cx="140" cy="30" r="12" fill="#C0C0C0" stroke="#888" stroke-width="2"/>
+            <rect x="132" y="28" width="16" height="4" fill="#888" rx="1"/>
+          </g>
+          <g id="peg-left-3">
+            <circle cx="140" cy="45" r="12" fill="#C0C0C0" stroke="#888" stroke-width="2"/>
+            <rect x="132" y="43" width="16" height="4" fill="#888" rx="1"/>
+          </g>
+          
+          <!-- Right side pegs -->
+          <g id="peg-right-1">
+            <circle cx="260" cy="15" r="12" fill="#C0C0C0" stroke="#888" stroke-width="2"/>
+            <rect x="252" y="13" width="16" height="4" fill="#888" rx="1"/>
+          </g>
+          <g id="peg-right-2">
+            <circle cx="260" cy="30" r="12" fill="#C0C0C0" stroke="#888" stroke-width="2"/>
+            <rect x="252" y="28" width="16" height="4" fill="#888" rx="1"/>
+          </g>
+          <g id="peg-right-3">
+            <circle cx="260" cy="45" r="12" fill="#C0C0C0" stroke="#888" stroke-width="2"/>
+            <rect x="252" y="43" width="16" height="4" fill="#888" rx="1"/>
+          </g>
+          
+          <!-- Strings -->
+          <line x1="170" y1="60" x2="170" y2="280" stroke="#E8E8E8" stroke-width="3" id="string-6"/>
+          <line x1="180" y1="60" x2="180" y2="280" stroke="#D8D8D8" stroke-width="2.5" id="string-5"/>
+          <line x1="190" y1="60" x2="190" y2="280" stroke="#C8C8C8" stroke-width="2" id="string-4"/>
+          <line x1="200" y1="60" x2="200" y2="280" stroke="#B8B8B8" stroke-width="1.8" id="string-3"/>
+          <line x1="210" y1="60" x2="210" y2="280" stroke="#A8A8A8" stroke-width="1.5" id="string-2"/>
+          <line x1="220" y1="60" x2="220" y2="280" stroke="#989898" stroke-width="1.2" id="string-1"/>
+          
+          <!-- String labels -->
+          <text x="155" y="290" font-size="12" fill="#666" text-anchor="middle">6=E</text>
+          <text x="175" y="290" font-size="12" fill="#666" text-anchor="middle">5=A</text>
+          <text x="195" y="290" font-size="12" fill="#666" text-anchor="middle">4=D</text>
+          <text x="215" y="290" font-size="12" fill="#666" text-anchor="middle">3=G</text>
+          <text x="235" y="290" font-size="12" fill="#666" text-anchor="middle">2=B</text>
+          <text x="255" y="290" font-size="12" fill="#666" text-anchor="middle">1=E</text>
+          
+          <!-- Active string highlight (hidden by default) -->
+          <line id="active-string-highlight" x1="0" y1="60" x2="0" y2="280" stroke="#4CAF50" stroke-width="5" opacity="0.6" style="display:none"/>
+          
+          <!-- Rotation arrow (hidden by default) -->
+          <g id="rotation-arrow" style="display:none">
+            <path d="M 0,0 A 20,20 0 1,1 15,15" fill="none" stroke="#FF5722" stroke-width="3" marker-end="url(#arrowhead)"/>
+          </g>
+          
+          <defs>
+            <marker id="arrowhead" markerWidth="10" markerHeight="7" refX="9" refY="3.5" orient="auto">
+              <polygon points="0 0, 10 3.5, 0 7" fill="#FF5722"/>
+            </marker>
+          </defs>
+        </svg>
+        <p class="figure-caption" id="figure-caption">La paletta con i meccanici. Ogni corda ha il suo meccanico.</p>
+      </div>
+
+      <!-- Step instructions -->
+      <div class="instructions" id="instructions">
+        <p class="instruction-text" id="instruction-text"></p>
+      </div>
+
+      <!-- Pitch detector -->
+      <div class="detector-panel" id="detector-panel" style="display:none">
+        <h3>Rilevamento nota</h3>
+        <div class="note-display">
+          <span class="detected-note" id="detected-note">—</span>
+          <span class="target-note" id="target-note">Target: E2 (82.4 Hz)</span>
+        </div>
+        <div class="tuning-meter">
+          <div class="meter-center"></div>
+          <div class="meter-needle" id="meter-needle"></div>
+        </div>
+        <div class="tuning-status" id="tuning-status">Suona la corda e regola il meccanico</div>
+        <div class="cents-display" id="cents-display"></div>
+      </div>
+
+      <!-- Reference tone player -->
+      <div class="reference-panel">
+        <h3>Ascolta la nota corretta</h3>
+        <button id="btn-play-reference" class="btn primary large">
+          ▶ Ascolta <span id="reference-note-name">E2</span> (<span id="reference-freq">82.4</span> Hz)
+        </button>
+        <p class="hint">Ascolta bene la nota, poi suona la tua corda e cerca di uguagliarla.</p>
+      </div>
+
+      <!-- Tip box -->
+      <div class="tip-box" id="tip-box">
+        <span class="tip-icon">💡</span>
+        <span class="tip-text" id="tip-text"></span>
+      </div>
+    </div>
+  </section>
+
+  <!-- Quick reference: all strings -->
+  <section class="panel reference-table-panel">
+    <h2>Riferimento rapido — Accordatura standard</h2>
+    <table class="reference-table">
+      <thead>
+        <tr>
+          <th>Corda</th>
+          <th>Nota</th>
+          <th>Frequenza</th>
+          <th>Meccanico</th>
+          <th></th>
+        </tr>
+      </thead>
+      <tbody id="reference-table-body"></tbody>
+    </table>
+  </section>
+
+  <!-- How to tune: general tips -->
+  <section class="panel tips-panel">
+    <h2>Consigli generali</h2>
+    <ul class="tips-list">
+      <li><strong>Gira lentamente:</strong> fai piccoli movimenti di 1/4 di giro alla volta.</li>
+      <li><strong>Tira verso l'alto:</strong> per alzare la nota, generalmente giri il meccanico in senso antiorario (vista dalla paletta).</li>
+      <li><strong>Suona sempre la corda:</strong> pizzica la corda mentre giri il meccanico per sentire il cambio di nota.</li>
+      <li><strong>Non stringere troppo:</strong> se la corda è molto allentata, tendila un po' prima di accordare di precisione.</li>
+      <li><strong>Accordatura dal basso verso l'alto:</strong> inizia dalla corda più grave (6ª, Mi) e sali verso la più acuta (1ª, Mi).</li>
+    </ul>
+  </section>
+</main>
+
+<div id="toast" class="toast hidden"></div>
+<script src="/app.js"></script>
+</body>
+</html>
