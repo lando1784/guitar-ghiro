@@ -20,10 +20,15 @@ const state = {
   analyser: null,
   microphone: null,
   mediaStream: null,
-  rafId: null,
+  detectorTimer: null,
+  pitchBuffer: null,
   referenceOscillator: null,
   referenceGain: null,
+  referenceTimer: null,
+  referenceRequest: 0,
   isPlayingReference: false,
+  micStarting: false,
+  stablePitchCount: 0,
 };
 
 // ─── Elementi DOM ───
@@ -61,209 +66,276 @@ function showToast(msg, duration = 3000) {
   setTimeout(() => toast.classList.add('hidden'), duration);
 }
 
+function setAudioStatus(message) {
+  const element = $('audio-status');
+  if (element) element.textContent = message;
+}
+
 // ─── Audio: nota di riferimento ───
-function ensureAudioContext() {
-  if (!state.audioContext) {
-    state.audioContext = new (window.AudioContext || window.webkitAudioContext)();
+async function ensureAudioContext() {
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) throw new Error('Web Audio non supportato dal browser.');
+  if (!state.audioContext || state.audioContext.state === 'closed') {
+    state.audioContext = new AudioContextClass();
   }
-  if (state.audioContext.state === 'suspended') {
-    state.audioContext.resume();
+  if (state.audioContext.state !== 'running') {
+    await state.audioContext.resume();
   }
   return state.audioContext;
 }
 
-function playReferenceTone(freq) {
-  const ctx = ensureAudioContext();
+async function playReferenceTone(freq, duration = 3000) {
   stopReferenceTone();
-
-  state.referenceOscillator = ctx.createOscillator();
-  state.referenceGain = ctx.createGain();
-
-  state.referenceOscillator.type = 'sine';
-  state.referenceOscillator.frequency.setValueAtTime(freq, ctx.currentTime);
-
-  state.referenceGain.gain.setValueAtTime(0, ctx.currentTime);
-  state.referenceGain.gain.linearRampToValueAtTime(0.3, ctx.currentTime + 0.05);
-
-  state.referenceOscillator.connect(state.referenceGain);
-  state.referenceGain.connect(ctx.destination);
-
-  state.referenceOscillator.start();
+  const request = state.referenceRequest;
   state.isPlayingReference = true;
+  updateReferenceButton();
+  setAudioStatus('Avvio dell’audio…');
+  try {
+    const ctx = await ensureAudioContext();
+    if (request !== state.referenceRequest) return false;
 
-  // Auto-stop dopo 3 secondi
-  setTimeout(() => {
-    if (state.isPlayingReference) stopReferenceTone();
-  }, 3000);
+    state.referenceOscillator = ctx.createOscillator();
+    state.referenceGain = ctx.createGain();
+    const now = ctx.currentTime;
+    if (typeof ctx.createPeriodicWave === 'function') {
+      const real = new Float32Array(8);
+      const imag = new Float32Array([0, 0.65, 0.35, 0.22, 0.14, 0.09, 0.06, 0.03]);
+      state.referenceOscillator.setPeriodicWave(ctx.createPeriodicWave(real, imag));
+    } else {
+      state.referenceOscillator.type = 'triangle';
+    }
+    state.referenceOscillator.frequency.setValueAtTime(freq, now);
+    state.referenceGain.gain.setValueAtTime(0, now);
+    state.referenceGain.gain.linearRampToValueAtTime(0.22, now + 0.03);
+    state.referenceOscillator.connect(state.referenceGain);
+    state.referenceGain.connect(ctx.destination);
+    state.referenceOscillator.start(now);
+    setAudioStatus(`In riproduzione: ${freq.toFixed(1)} Hz`);
+
+    state.referenceTimer = setTimeout(() => {
+      if (request === state.referenceRequest) {
+        stopReferenceTone();
+        setAudioStatus('Nota terminata.');
+      }
+    }, duration);
+    return true;
+  } catch (err) {
+    if (request === state.referenceRequest) {
+      stopReferenceTone();
+      const message = `Audio non disponibile: ${err.message}`;
+      setAudioStatus(message);
+      showToast(message, 6000);
+    }
+    return false;
+  }
 }
 
 function stopReferenceTone() {
-  if (state.referenceOscillator) {
-    try {
-      const ctx = state.audioContext;
-      state.referenceGain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.1);
-      state.referenceOscillator.stop(ctx.currentTime + 0.15);
-    } catch (e) { /* già fermato */ }
-    state.referenceOscillator = null;
-    state.referenceGain = null;
-    state.isPlayingReference = false;
-    updateReferenceButton();
+  state.referenceRequest += 1;
+  if (state.referenceTimer !== null) {
+    clearTimeout(state.referenceTimer);
+    state.referenceTimer = null;
   }
+  const oscillator = state.referenceOscillator;
+  const gain = state.referenceGain;
+  state.referenceOscillator = null;
+  state.referenceGain = null;
+  state.isPlayingReference = false;
+  if (oscillator && gain && state.audioContext) {
+    try {
+      const now = state.audioContext.currentTime;
+      gain.gain.cancelScheduledValues(now);
+      gain.gain.setValueAtTime(gain.gain.value, now);
+      gain.gain.linearRampToValueAtTime(0, now + 0.04);
+      oscillator.stop(now + 0.06);
+    } catch (e) {}
+  }
+  updateReferenceButton();
 }
 
 function updateReferenceButton() {
   const btn = $('btn-play-reference');
   const s = STRINGS[state.currentStringIndex];
-  if (state.isPlayingReference) {
-    btn.innerHTML = '⏹ Ferma il suono';
-    btn.classList.remove('primary');
-  } else {
-    btn.innerHTML = `▶ Ascolta <span id="reference-note-name">${s.note}</span> (<span id="reference-freq">${s.freq.toFixed(1)}</span> Hz)`;
-    btn.classList.add('primary');
-  }
+  btn.textContent = state.isPlayingReference
+    ? '⏹ Ferma il suono'
+    : `▶ Ascolta ${s.note} (${s.freq.toFixed(1)} Hz)`;
+  if (state.isPlayingReference) btn.classList.remove('primary');
+  else btn.classList.add('primary');
 }
 
 // ─── Audio: rilevamento microfono ───
+function microphoneErrorMessage(err) {
+  if (err && err.name === 'NotAllowedError') {
+    return 'Permesso microfono negato: consenti l’accesso nelle impostazioni del browser e riprova.';
+  }
+  if (err && err.name === 'NotFoundError') {
+    return 'Nessun microfono disponibile su questo dispositivo.';
+  }
+  if (err && err.name === 'NotReadableError') {
+    return 'Il microfono è occupato da un’altra app. Chiudila e riprova.';
+  }
+  return `Impossibile attivare il microfono: ${err && err.message ? err.message : err}`;
+}
+
 async function startMicrophone() {
+  if (state.micStarting || state.mediaStream) return;
+  state.micStarting = true;
+  const button = $('btn-mic');
+  button.disabled = true;
+  button.textContent = '🎤 Attesa permesso…';
+  stopReferenceTone();
   try {
-    const ctx = ensureAudioContext();
-    state.mediaStream = await navigator.mediaDevices.getUserMedia({
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error('Microfono non disponibile: apri l’app in HTTPS oppure in localhost con un browser aggiornato.');
+    }
+    if (!window.GuitarPitch) throw new Error('Modulo di rilevamento non caricato: ricarica la pagina.');
+    const audioPromise = ensureAudioContext();
+    const mediaPromise = navigator.mediaDevices.getUserMedia({
       audio: {
         echoCancellation: false,
         autoGainControl: false,
         noiseSuppression: false,
       },
     });
-
+    const [audioResult, mediaResult] = await Promise.allSettled([audioPromise, mediaPromise]);
+    if (mediaResult.status === 'fulfilled') state.mediaStream = mediaResult.value;
+    if (audioResult.status === 'rejected') throw audioResult.reason;
+    if (mediaResult.status === 'rejected') throw mediaResult.reason;
+    const ctx = audioResult.value;
     state.microphone = ctx.createMediaStreamSource(state.mediaStream);
     state.analyser = ctx.createAnalyser();
-    state.analyser.fftSize = 4096;
+    state.analyser.fftSize = 8192;
+    state.pitchBuffer = new Float32Array(state.analyser.fftSize);
     state.microphone.connect(state.analyser);
+    state.stablePitchCount = 0;
 
-    $('btn-mic').textContent = '🎤 Microfono attivo';
-    $('btn-mic').classList.remove('primary');
-    $('btn-mic').disabled = true;
+    button.textContent = '🎤 Ferma microfono';
+    button.classList.remove('primary');
+    button.disabled = false;
     $('detector-panel').style.display = 'block';
-
+    setAudioStatus('Microfono attivo: suona una corda vicino al telefono.');
     detectPitch();
     showToast('Microfono attivo! Suona una corda.');
   } catch (err) {
-    showToast('Impossibile accedere al microfono: ' + err.message, 5000);
+    stopMicrophone();
+    const message = microphoneErrorMessage(err);
+    setAudioStatus(message);
+    showToast(message, 7000);
+  } finally {
+    state.micStarting = false;
+    button.disabled = false;
   }
 }
 
 function stopMicrophone() {
-  if (state.rafId) cancelAnimationFrame(state.rafId);
-  if (state.mediaStream) {
-    state.mediaStream.getTracks().forEach((t) => t.stop());
-    state.mediaStream = null;
+  if (state.detectorTimer !== null) {
+    clearTimeout(state.detectorTimer);
+    state.detectorTimer = null;
   }
+  if (state.mediaStream) {
+    state.mediaStream.getTracks().forEach((track) => track.stop());
+  }
+  state.mediaStream = null;
   state.analyser = null;
   state.microphone = null;
+  state.pitchBuffer = null;
+  state.stablePitchCount = 0;
   $('btn-mic').textContent = '🎤 Attiva microfono';
   $('btn-mic').classList.add('primary');
   $('btn-mic').disabled = false;
   $('detector-panel').style.display = 'none';
+  clearPitchDisplay();
 }
 
 function autoCorrelate(buffer, sampleRate) {
-  // Algoritmo di autocorrelazione per rilevamento pitch
-  const SIZE = buffer.length;
-  let rms = 0;
-  for (let i = 0; i < SIZE; i++) rms += buffer[i] * buffer[i];
-  rms = Math.sqrt(rms / SIZE);
-  if (rms < 0.01) return -1; // segnale troppo debole
+  if (!window.GuitarPitch) return -1;
+  const result = window.GuitarPitch.estimateFrequency(buffer, sampleRate, { minFrequency: 60, maxFrequency: 500 });
+  return result ? result.frequency : -1;
+}
 
-  let r1 = 0, r2 = SIZE - 1;
-  const threshold = 0.2;
-  for (let i = 0; i < SIZE / 2; i++) {
-    if (Math.abs(buffer[i]) < threshold) { r1 = i; break; }
-  }
-  for (let i = 1; i < SIZE / 2; i++) {
-    if (Math.abs(buffer[SIZE - i]) < threshold) { r2 = SIZE - i; break; }
-  }
-
-  const buf = buffer.slice(r1, r2);
-  const n = buf.length;
-  const c = new Array(n).fill(0);
-
-  for (let i = 0; i < n; i++) {
-    for (let j = 0; j < n - i; j++) {
-      c[i] += buf[j] * buf[j + i];
-    }
-  }
-
-  let d = 0;
-  while (c[d] > c[d + 1]) d++;
-  let maxval = -1, maxpos = -1;
-  for (let i = d; i < n; i++) {
-    if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
-  }
-
-  let T0 = maxpos;
-  const x1 = c[T0 - 1], x2 = c[T0], x3 = c[T0 + 1];
-  const a = (x1 + x3 - 2 * x2) / 2;
-  const b = (x3 - x1) / 2;
-  if (a) T0 = T0 - b / (2 * a);
-
-  return sampleRate / T0;
+function clearPitchDisplay() {
+  $('detected-note').textContent = '—';
+  $('detected-frequency').textContent = '— Hz';
+  $('tuning-status').textContent = 'Suona la corda e regola il meccanico';
+  $('tuning-status').className = 'tuning-status';
+  $('cents-display').textContent = '';
+  $('meter-needle').style.left = '50%';
 }
 
 function detectPitch() {
-  if (!state.analyser) return;
-
-  const buf = new Float32Array(state.analyser.fftSize);
-  state.analyser.getFloatTimeDomainData(buf);
-
-  const freq = autoCorrelate(buf, state.audioContext.sampleRate);
-
-  if (freq > 0 && freq < 2000) {
-    const noteInfo = freqToNote(freq);
-    const target = STRINGS[state.currentStringIndex];
-
-    if (noteInfo) {
-      $('detected-note').textContent = noteInfo.note;
-
-      // Calcola i cents rispetto alla corda target
-      const centsDiff = Math.round(1200 * Math.log2(freq / target.freq));
-      const absCents = Math.abs(centsDiff);
-
-      // Aggiorna il meter (range: -50 a +50 cents)
-      const clampedCents = Math.max(-50, Math.min(50, centsDiff));
-      const percentage = (clampedCents + 50) / 100;
-      $('meter-needle').style.left = `${percentage * 100}%`;
-
-      // Stato
-      const statusEl = $('tuning-status');
-      const centsEl = $('cents-display');
-
-      if (absCents < 5) {
-        statusEl.textContent = '✓ Perfetto! Corda accordata!';
-        statusEl.className = 'tuning-status tuned';
-        centsEl.textContent = `${centsDiff > 0 ? '+' : ''}${centsDiff} cents`;
-        markStringTuned(state.currentStringIndex);
-      } else if (centsDiff < 0) {
-        statusEl.textContent = '↓ Troppo bassa — stringi il meccanico';
-        statusEl.className = 'tuning-status flat';
-        centsEl.textContent = `${centsDiff} cents (calante)`;
-      } else {
-        statusEl.textContent = '↑ Troppo alta — allenta il meccanico';
-        statusEl.className = 'tuning-status sharp';
-        centsEl.textContent = `+${centsDiff} cents (crescente)`;
-      }
-    }
-  } else {
-    $('detected-note').textContent = '—';
-    $('tuning-status').textContent = 'Suona la corda…';
-    $('tuning-status').className = 'tuning-status';
-    $('cents-display').textContent = '';
+  if (!state.analyser || !state.audioContext) return;
+  if (state.isPlayingReference) {
+    state.stablePitchCount = 0;
+    state.detectorTimer = setTimeout(detectPitch, 100);
+    return;
   }
 
-  state.rafId = requestAnimationFrame(detectPitch);
+  try {
+    const buf = state.pitchBuffer || new Float32Array(state.analyser.fftSize);
+    if (typeof state.analyser.getFloatTimeDomainData === 'function') {
+      state.analyser.getFloatTimeDomainData(buf);
+    } else {
+      const bytes = new Uint8Array(buf.length);
+      state.analyser.getByteTimeDomainData(bytes);
+      for (let i = 0; i < buf.length; i++) buf[i] = (bytes[i] - 128) / 128;
+    }
+
+    const freq = autoCorrelate(buf, state.audioContext.sampleRate);
+    if (Number.isFinite(freq) && freq > 0 && freq < 2000) {
+      const noteInfo = freqToNote(freq);
+      const target = STRINGS[state.currentStringIndex];
+
+      if (noteInfo) {
+        $('detected-note').textContent = noteInfo.note;
+        $('detected-frequency').textContent = `${freq.toFixed(1)} Hz`;
+        const centsDiff = Math.round(1200 * Math.log2(freq / target.freq));
+        const absCents = Math.abs(centsDiff);
+        const clampedCents = Math.max(-50, Math.min(50, centsDiff));
+        $('meter-needle').style.left = `${((clampedCents + 50) / 100) * 100}%`;
+
+        const statusEl = $('tuning-status');
+        const centsEl = $('cents-display');
+        state.stablePitchCount = absCents < 5 ? state.stablePitchCount + 1 : 0;
+
+        if (absCents < 5 && state.stablePitchCount >= 3) {
+          statusEl.textContent = '✓ Perfetto! Corda accordata!';
+          statusEl.className = 'tuning-status tuned';
+          centsEl.textContent = `${centsDiff > 0 ? '+' : ''}${centsDiff} cents`;
+          markStringTuned(state.currentStringIndex);
+        } else if (absCents < 5) {
+          statusEl.textContent = 'Quasi: mantieni la nota…';
+          statusEl.className = 'tuning-status';
+          centsEl.textContent = `${centsDiff > 0 ? '+' : ''}${centsDiff} cents`;
+        } else if (centsDiff < 0) {
+          statusEl.textContent = '↓ Troppo bassa — stringi il meccanico';
+          statusEl.className = 'tuning-status flat';
+          centsEl.textContent = `${centsDiff} cents (calante)`;
+        } else {
+          statusEl.textContent = '↑ Troppo alta — allenta il meccanico';
+          statusEl.className = 'tuning-status sharp';
+          centsEl.textContent = `+${centsDiff} cents (crescente)`;
+        }
+      }
+    } else {
+      state.stablePitchCount = 0;
+      clearPitchDisplay();
+      $('tuning-status').textContent = 'Suona la corda: segnale assente o non chiaro.';
+    }
+  } catch (err) {
+    stopMicrophone();
+    const message = `Rilevamento interrotto: ${err.message}`;
+    setAudioStatus(message);
+    showToast(message, 6000);
+    return;
+  }
+
+  state.detectorTimer = setTimeout(detectPitch, 100);
 }
 
 // ─── Navigazione step ───
 function renderStep() {
+  if (state.isPlayingReference) stopReferenceTone();
+  state.stablePitchCount = 0;
   const s = STRINGS[state.currentStringIndex];
   const total = STRINGS.length;
 
@@ -297,8 +369,6 @@ function renderStep() {
   highlightActiveString(s.number);
 
   // Nota di riferimento
-  $('reference-note-name').textContent = s.note;
-  $('reference-freq').textContent = s.freq.toFixed(1);
   $('target-note').textContent = `Target: ${s.note} (${s.freq.toFixed(1)} Hz)`;
 
   // Pulsanti navigazione
@@ -391,10 +461,11 @@ function renderReferenceTable() {
       <td><button class="btn ghost" data-freq="${s.freq}" data-note="${s.note}" style="padding:4px 10px;font-size:12px">▶</button></td>
     `;
 
-    tr.querySelector('button').addEventListener('click', (e) => {
-      const freq = parseFloat(e.target.dataset.freq);
-      playReferenceTone(freq);
-      showToast(`Riproduco ${e.target.dataset.note} (${freq.toFixed(1)} Hz)`);
+    tr.querySelector('button').addEventListener('click', async (e) => {
+      const button = e.currentTarget;
+      const freq = parseFloat(button.dataset.freq);
+      const played = await playReferenceTone(freq);
+      if (played) showToast(`Riproduco ${button.dataset.note} (${freq.toFixed(1)} Hz)`);
     });
 
     tbody.appendChild(tr);
@@ -435,33 +506,35 @@ function init() {
     }
   });
 
-  $('btn-play-reference').addEventListener('click', () => {
+  $('btn-play-reference').addEventListener('click', async () => {
     if (state.isPlayingReference) {
       stopReferenceTone();
+      setAudioStatus('Audio fermato.');
     } else {
       const s = STRINGS[state.currentStringIndex];
-      playReferenceTone(s.freq);
-      updateReferenceButton();
+      await playReferenceTone(s.freq);
     }
   });
 
-  $('btn-mic').addEventListener('click', () => {
+  $('btn-mic').addEventListener('click', async () => {
     if (state.mediaStream) {
       stopMicrophone();
+      setAudioStatus('Microfono fermato.');
     } else {
-      startMicrophone();
+      await startMicrophone();
     }
   });
 
   $('btn-reference').addEventListener('click', () => {
     // Suona tutte le note in sequenza
     let i = 0;
-    const playNext = () => {
+    const playNext = async () => {
       if (i >= STRINGS.length) return;
-      playReferenceTone(STRINGS[i].freq);
+      const played = await playReferenceTone(STRINGS[i].freq, 1400);
+      if (!played) return;
       showToast(`Nota ${STRINGS[i].note} — ${STRINGS[i].name}`, 1500);
       i++;
-      if (i < STRINGS.length) setTimeout(playNext, 1800);
+      if (i < STRINGS.length) setTimeout(playNext, 1600);
     };
     playNext();
   });

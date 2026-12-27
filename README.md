@@ -8,6 +8,7 @@ Nessuna dipendenza esterna: server Node.js (moduli built-in) + frontend statico 
 
 ```bash
 npm start          # http://localhost:3000
+npm test           # test di rilevamento note e flussi browser simulati
 ```
 
 Configurabile via env: `PORT` (default 3000).
@@ -39,6 +40,8 @@ L'app è **responsive**. Per usarla dal telefono sulla stessa Wi-Fi:
 2. Dal telefono apri `http://<IP-del-PC>:3000`
 
 > **Nota**: il rilevamento pitch tramite microfono richiede un **contesto sicuro** (HTTPS o `localhost`). In HTTP su rete locale il microfono potrebbe non funzionare; le note di riferimento e la guida passo passo funzionano comunque.
+>
+> Sul telefono consenti l’accesso al microfono quando il browser lo richiede e alza il **volume multimediale** per ascoltare le note di riferimento. Se il microfono non si attiva, l’app mostra il motivo nella sezione della nota di riferimento. Avvicina la chitarra al microfono e suona una corda alla volta: la nota rilevata e la frequenza vengono mostrate in tempo reale.
 
 ## Struttura
 
@@ -47,7 +50,9 @@ server.js          server HTTP statico (moduli built-in)
 public/
   index.html       interfaccia con figure SVG
   style.css        stile responsive
-  app.js           logica: Web Audio API, pitch detection, navigazione step
+  app.js           logica: Web Audio API, microfono, navigazione step
+  pitch.js         rilevamento della frequenza con algoritmo YIN
+tests/             test del rilevatore e flussi browser simulati
 ```
 
 ## Accordatura standard di riferimento

@@ -20,6 +20,9 @@ jobs:
         run: |
           node --check server.js
           node --check public/app.js
+          node --check public/pitch.js
+      - name: Esegue i test automatici
+        run: npm test
       - name: Verifica avvio e risposte del server
         env:
           PORT: 3100
@@ -30,4 +33,5 @@ jobs:
           curl --retry 10 --retry-connrefused --retry-delay 1 --fail --silent --output /dev/null http://127.0.0.1:3100/api/health
           curl --fail --silent --output /dev/null http://127.0.0.1:3100/
           curl --fail --silent --output /dev/null http://127.0.0.1:3100/app.js
+          curl --fail --silent --output /dev/null http://127.0.0.1:3100/pitch.js
           curl --fail --silent --output /dev/null http://127.0.0.1:3100/style.css
