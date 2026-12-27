@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Controlla la sintassi JavaScript
+        run: |
+          node --check server.js
+          node --check public/app.js
+      - name: Verifica avvio e risposte del server
+        env:
+          PORT: 3100
+        run: |
+          node server.js &
+          SERVER_PID=$!
+          trap 'kill "$SERVER_PID" 2>/dev/null || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 --fail --silent --output /dev/null http://127.0.0.1:3100/api/health
+          curl --fail --silent --output /dev/null http://127.0.0.1:3100/
+          curl --fail --silent --output /dev/null http://127.0.0.1:3100/app.js
+          curl --fail --silent --output /dev/null http://127.0.0.1:3100/style.css
